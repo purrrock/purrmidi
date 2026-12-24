@@ -211,6 +211,17 @@ static void Display_SyncVolume(void)
     Display_SetVolume((uint8_t)(((uint32_t)SynthEngine_GetMasterVolume() * 100U + 63U) / 127U));
 }
 
+/* Сброс индикации зажатых клавиш. Движок уже отпустил ноты (CC120/CC123, смена инструмента, выдернули USB),
+ * но список на экране и светодиод живут отдельно и сами об этом не узнают. */
+static void Notes_ClearIndicator(void)
+{
+    memset(active_notes, 0, sizeof(active_notes));
+    active_note_count = 0;
+    Display_SetNoteState(active_notes, 0, 0);
+    Display_SetSustain(false);
+    HAL_GPIO_WritePin(DEBUG_LED_GPIO_Port, DEBUG_LED_Pin, GPIO_PIN_RESET);
+}
+
 /* ---- Сохранение выбора (программа Program Change + громкость) в резервных регистрах RTC (см. backup.h) ----
  * Работает и без батарейки на VBAT: тогда после выключения питания блок пуст, и прибор стартует с настройками
  * по умолчанию (E-Piano, громкость SYNTH_MASTER_VOLUME_DEFAULT); об этом сообщается в UART. */
@@ -498,11 +509,7 @@ int main(void)
         if (usb_was_connected && !usb_connected)
         {
             SynthEngine_Panic();
-            memset(active_notes, 0, sizeof(active_notes));
-            active_note_count = 0;
-            Display_SetNoteState(active_notes, 0, 0);
-            Display_SetSustain(false);
-            HAL_GPIO_WritePin(DEBUG_LED_GPIO_Port, DEBUG_LED_Pin, GPIO_PIN_RESET);
+            Notes_ClearIndicator();
         }
         usb_was_connected = usb_connected;
     }
@@ -527,6 +534,7 @@ int main(void)
             pc_next_tick = pc_now;
         }
 
+        const SynthEngineId engine_before = SynthEngine_GetCurrent();
         MIDI_Dispatch(&event);   /* Note On/Off, CC -> активный синтезатор (lock-free FIFO в аудио-ISR); Program Change -> смена синтезатора */
 
         uint8_t command = event.status & MIDI_STATUS_MASK;
@@ -538,6 +546,11 @@ int main(void)
             audio_reset_stats = true;   /* separate timing statistics for every engine */
             Display_SyncPatch();
             Settings_MarkDirty();
+            /* Init() нового движка гасит голоса. Смена пресета SF2 (движок тот же) звучащие ноты не сбрасывает. */
+            if (SynthEngine_GetCurrent() != engine_before)
+            {
+                Notes_ClearIndicator();
+            }
         }
         else if (command == MIDI_STATUS_CONTROL_CHANGE)
         {
@@ -548,7 +561,12 @@ int main(void)
             }
             else
             {
-                if (event.data1 == 64U)
+                /* CC120/CC123 обрабатываются в SynthEngine и до списка нот main не доходят. */
+                if (event.data1 == 120U || event.data1 == 123U)
+                {
+                    Notes_ClearIndicator();
+                }
+                else if (event.data1 == 64U)
                 {
                     Display_SetSustain(event.data2 >= 64U);
                 }

@@ -113,7 +113,7 @@ int              g_pitch_applied = 8192;   /* audio context only */
 std::atomic<uint8_t>  g_mod_wheel{0};
 float                 g_vib_phase = 0.0f;    /* аудио-контекст */
 bool                  g_vib_active = false;  /* вибрато сейчас применено к каналу (аудио-контекст) */
-std::atomic<uint32_t> g_preset_requested{0};   /* последний запрошенный из main индекс пресета */
+std::atomic<uint32_t> g_preset_requested{0};   /* последний запрошенный из main индекс пресета (release) */
 uint32_t         g_preset_applied = 0;     /* пресет, применённый в аудиоконтексте */
 
 float velocity_to_float(uint8_t velocity)
@@ -552,8 +552,10 @@ void SoundFontSynth_SelectPreset(uint32_t preset_index)
     if (!g_loaded || !g_tsf) return;
     if (preset_index >= (uint32_t)tsf_get_presetcount(g_tsf)) return;
 
-    g_preset_requested.store(preset_index, std::memory_order_relaxed);
+    g_preset_requested.store(preset_index, std::memory_order_release);
     Event ev = { EV_PROGRAM, (uint8_t)(preset_index & 0xFFU), (uint8_t)((preset_index >> 8) & 0xFFU) };
+    /* Soft может выбросить событие, если обычная часть FIFO занята. requested при этом уже новый:
+     * аудиоконтекст догонит его, когда очередь опустеет (см. FillStereoBuffer). */
     g_input.Soft(ev);
 }
 
@@ -608,6 +610,19 @@ void SoundFontSynth_FillStereoBuffer(int16_t *buffer, uint32_t num_frames)
             ++applied_note_ons;
         } else {
             apply_event(ev);
+        }
+    }
+    /* Программа, которую Soft() не смог поставить в очередь: более ранние события уже разобраны.
+     * Пока в FIFO что-то лежит (в том числе отложенный Note On), пресет не трогаем — порядок сохраняется.
+     * requested читается ДО Peek: тогда ноты, поставленные раньше запроса, уже видны в очереди. */
+    {
+        const uint32_t want = g_preset_requested.load(std::memory_order_acquire);
+        Event queued;
+        if (!g_input.Peek(queued)) {
+            if (want != g_preset_applied) {
+                Event fix = { EV_PROGRAM, (uint8_t)(want & 0xFFU), (uint8_t)((want >> 8) & 0xFFU) };
+                apply_event(fix);
+            }
         }
     }
     [[maybe_unused]] const uint32_t ev_cycles = diag_cycles() - t_events;

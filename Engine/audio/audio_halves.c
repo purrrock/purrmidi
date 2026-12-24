@@ -1,7 +1,8 @@
 #include "audio_halves.h"
 
-/* GCC/Clang (arm-none-eabi, Linux, MinGW): __atomic_*. MSVC (Windows-сборка тестов, x86 - строгий порядок):
- * Interlocked-операции со встроенным полным барьером. */
+/* GCC/Clang (arm-none-eabi, Linux, MinGW): __atomic_*.
+ * MSVC: acquire-load — сначала чтение, потом барьер (барьер до чтения не держит последующие доступы).
+ * RMW по-прежнему через Interlocked (полный барьер). */
 #if defined(__GNUC__) || defined(__clang__)
 #  define AH_LOAD_ACQ(p)        __atomic_load_n((p), __ATOMIC_ACQUIRE)
 #  define AH_STORE_REL(p, v)    __atomic_store_n((p), (v), __ATOMIC_RELEASE)
@@ -10,7 +11,13 @@
 #  define AH_FETCH_ADD(p, v)    __atomic_fetch_add((p), (v), __ATOMIC_RELAXED)
 #else
 #  include <intrin.h>
-#  define AH_LOAD_ACQ(p)        (_ReadWriteBarrier(), *(p))
+static inline uint32_t ah_load_acquire(const volatile uint32_t *p)
+{
+    uint32_t v = *p;
+    _ReadWriteBarrier();   /* чтения после load не поднимаются выше него */
+    return v;
+}
+#  define AH_LOAD_ACQ(p)        ah_load_acquire(p)
 #  define AH_STORE_REL(p, v)    (_ReadWriteBarrier(), *(p) = (v))
 #  define AH_FETCH_OR(p, v)     ((uint32_t)_InterlockedOr((volatile long *)(p), (long)(v)))
 #  define AH_FETCH_AND(p, v)    ((uint32_t)_InterlockedAnd((volatile long *)(p), (long)(v)))

@@ -357,7 +357,7 @@ int main(int argc, char* argv[]) {
             return 1;
         }
         std::cout << "Synth engine: " << SynthEngine_GetName()
-                  << " (Program Change: 0=epiano, 1=pluck, 2=lead, 3=organ, 4=soundfont, 127=next engine)\n";
+                  << " (Program Change: 0=epiano, 1=pluck, 2=lead, 3=organ, 4=violin, 5+=soundfont, 127=next)\n";
         std::cout << "Virtual Keyboard: Active (Base Octave: " << vk.GetBaseOctave()
                   << ", Velocity: " << static_cast<int>(vk.GetVelocity()) << ")\n"
                   << "  White keys: Z X C V B N M , . /\n"

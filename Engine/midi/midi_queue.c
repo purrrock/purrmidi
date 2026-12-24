@@ -20,14 +20,21 @@ static volatile uint32_t overrun_count = 0;
  * head/tail — volatile. volatile не является барьером для обычной памяти: компилятор вправе
  * переставить запись элемента после публикации head (и наоборот при чтении). Поэтому публикация
  * индекса идёт с release-семантикой, а чтение чужого индекса — с acquire.
- * GCC/Clang: __atomic_*; MSVC (Windows-сборка, x86 — строгий порядок): барьер компилятора.
+ * GCC/Clang: __atomic_*. MSVC (Windows, x86 — аппаратный TSO, но компилятор переставляет чтения):
+ * acquire = прочитать индекс и только потом барьер, иначе копирование слота может уехать выше публикации head.
  */
 #if defined(__GNUC__) || defined(__clang__)
 #  define Q_LOAD_ACQUIRE(p)       __atomic_load_n((p), __ATOMIC_ACQUIRE)
 #  define Q_STORE_RELEASE(p, v)   __atomic_store_n((p), (v), __ATOMIC_RELEASE)
 #else
 #  include <intrin.h>
-#  define Q_LOAD_ACQUIRE(p)       (_ReadWriteBarrier(), *(p))
+static inline uint32_t q_load_acquire(volatile uint32_t *p)
+{
+    uint32_t v = *p;
+    _ReadWriteBarrier();   /* последующие чтения слота не поднимаются выше этого load */
+    return v;
+}
+#  define Q_LOAD_ACQUIRE(p)       q_load_acquire(p)
 #  define Q_STORE_RELEASE(p, v)   (_ReadWriteBarrier(), *(p) = (v))
 #endif
 
